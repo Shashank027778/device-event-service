@@ -1,0 +1,16 @@
+# Activated with SPRING_PROFILES_ACTIVE=prod (the Docker image does this).
+
+logging:
+  structured:
+    format:
+      console: ecs     # one JSON object per line (Elastic Common Schema), MDC requestId included
+
+app:
+  security:
+    # No demo defaults in prod: startup fails unless both tokens are provided.
+    clients:
+      - name: demo-client
+        token: ${DEMO_API_TOKEN}
+      - name: admin-client
+        token: ${ADMIN_API_TOKEN}
+        admin: true

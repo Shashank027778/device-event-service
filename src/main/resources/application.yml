@@ -1,0 +1,55 @@
+server:
+  port: 8080
+  shutdown: graceful            # finish in-flight requests on SIGTERM
+
+spring:
+  application:
+    name: device-event-service
+  lifecycle:
+    timeout-per-shutdown-phase: 20s
+  datasource:
+    url: jdbc:h2:mem:devicedb;DB_CLOSE_DELAY=-1
+    username: sa
+    password:
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+    open-in-view: false
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
+  endpoint:
+    health:
+      show-details: never
+      probes:
+        enabled: true           # /actuator/health/liveness and /actuator/health/readiness
+      group:
+        readiness:
+          include: readinessState,db   # not ready while the database is unreachable
+  info:
+    java:
+      enabled: true
+  metrics:
+    tags:
+      application: ${spring.application.name}
+
+logging:
+  pattern:
+    # every log line carries the request id (set by RequestIdFilter)
+    correlation: "[%X{requestId:-}] "
+
+app:
+  # Larger request bodies are rejected with 413 before being buffered in memory.
+  max-payload-size: 64KB
+  security:
+    # Simple token based authorization: each client presents "Authorization: Bearer <token>".
+    # Override the demo tokens with the DEMO_API_TOKEN / ADMIN_API_TOKEN environment variables.
+    clients:
+      - name: demo-client          # device/ingest client: POST endpoints only
+        token: ${DEMO_API_TOKEN:demo-token-123}
+      - name: admin-client         # may also read /admin/** and non-public /actuator/**
+        token: ${ADMIN_API_TOKEN:admin-token-456}
+        admin: true
