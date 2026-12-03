@@ -1,20 +1,11 @@
 package com.shashank.device;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.shashank.device.domain.AuditLog;
-import com.shashank.device.domain.AuditLogRepository;
-import com.shashank.device.domain.DeviceRecordRepository;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.web.server.LocalServerPort;
 
-import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.util.List;
 import java.util.Map;
@@ -28,50 +19,25 @@ import static org.assertj.core.api.Assertions.assertThat;
         // separate context from DeviceEventIntegrationTest, so use a separate in-memory database
         properties = "spring.datasource.url=jdbc:h2:mem:observability;DB_CLOSE_DELAY=-1")
 @AutoConfigureObservability(tracing = false) // tests disable metric exporters (incl. Prometheus) by default
-class ObservabilityIntegrationTest {
+class ObservabilityIntegrationTest extends AbstractIntegrationTest {
 
-    private static final String TOKEN = "demo-token-123";
-    private static final String ADMIN_TOKEN = "admin-token-456";
-    private static final String VALID_PAYLOAD = """
-            {"RecordType":"xxx","DeviceId":"357370040159770","EventDateTime":"2014-05-12T05:09:48Z",\
-            "FieldA":68,"FieldB":"xxx","FieldC":123.45}""";
     private static final String UUID_PATTERN =
             "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}";
-
-    private final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
-
-    @LocalServerPort
-    private int port;
-
-    @Autowired
-    private DeviceRecordRepository records;
-
-    @Autowired
-    private AuditLogRepository auditLogs;
-
-    @Autowired
-    private ObjectMapper objectMapper;
-
-    @BeforeEach
-    void cleanDatabase() {
-        records.deleteAll();
-        auditLogs.deleteAll();
-    }
 
     // ---- health / info -----------------------------------------------------------------------
 
     @Test
     void healthProbesArePublicAndUp() throws Exception {
         for (String path : List.of("/actuator/health", "/actuator/health/liveness", "/actuator/health/readiness")) {
-            HttpResponse<String> response = send("GET", path, null, Map.of());
+            HttpResponse<String> response = get(path, null);
             assertThat(response.statusCode()).as(path).isEqualTo(200);
-            assertThat(objectMapper.readTree(response.body()).get("status").asText()).as(path).isEqualTo("UP");
+            assertThat(json(response).get("status").asText()).as(path).isEqualTo("UP");
         }
     }
 
     @Test
     void healthDoesNotExposeDetails() throws Exception {
-        JsonNode health = objectMapper.readTree(send("GET", "/actuator/health", null, Map.of()).body());
+        JsonNode health = json(get("/actuator/health", null));
 
         assertThat(health.has("components")).isFalse();
         assertThat(health.has("details")).isFalse();
@@ -79,16 +45,16 @@ class ObservabilityIntegrationTest {
 
     @Test
     void infoIsPublicAndShowsBuildVersion() throws Exception {
-        HttpResponse<String> response = send("GET", "/actuator/info", null, Map.of());
+        HttpResponse<String> response = get("/actuator/info", null);
 
         assertThat(response.statusCode()).isEqualTo(200);
-        assertThat(objectMapper.readTree(response.body()).at("/build/version").asText()).isEqualTo("1.0.0");
+        assertThat(json(response).at("/build/version").asText()).isEqualTo("1.0.0");
     }
 
     @Test
     void probesAreNotAudited() throws Exception {
-        send("GET", "/actuator/health", null, Map.of());
-        send("GET", "/actuator/info", null, Map.of());
+        get("/actuator/health", null);
+        get("/actuator/info", null);
 
         assertThat(auditLogs.count()).isZero();
     }
@@ -98,30 +64,29 @@ class ObservabilityIntegrationTest {
     @Test
     void metricsEndpointsRequireAdminToken() throws Exception {
         for (String path : List.of("/actuator/metrics", "/actuator/prometheus", "/actuator")) {
-            assertThat(send("GET", path, null, Map.of()).statusCode()).as(path + " no token").isEqualTo(401);
-            assertThat(send("GET", path, TOKEN, Map.of()).statusCode()).as(path + " device token").isEqualTo(403);
-            assertThat(send("GET", path, ADMIN_TOKEN, Map.of()).statusCode()).as(path + " admin").isEqualTo(200);
+            assertThat(get(path, null).statusCode()).as(path + " no token").isEqualTo(401);
+            assertThat(get(path, TOKEN).statusCode()).as(path + " device token").isEqualTo(403);
+            assertThat(get(path, ADMIN_TOKEN).statusCode()).as(path + " admin").isEqualTo(200);
         }
     }
 
     @Test
     void storedEventsAreCountedPerRoute() throws Exception {
-        send("POST", "/device", TOKEN, Map.of(), VALID_PAYLOAD);
-        send("POST", "/device", TOKEN, Map.of(), VALID_PAYLOAD);
+        post("/device", VALID_PAYLOAD, TOKEN);
+        post("/device", VALID_PAYLOAD, TOKEN);
 
-        HttpResponse<String> response = send("GET", "/actuator/metrics/device.events.stored?tag=route:device",
-                ADMIN_TOKEN, Map.of());
+        HttpResponse<String> response = get("/actuator/metrics/device.events.stored?tag=route:device", ADMIN_TOKEN);
 
         assertThat(response.statusCode()).isEqualTo(200);
-        double count = objectMapper.readTree(response.body()).at("/measurements/0/value").asDouble();
+        double count = json(response).at("/measurements/0/value").asDouble();
         assertThat(count).isGreaterThanOrEqualTo(2.0); // counter is process-wide, other tests may add to it
     }
 
     @Test
     void prometheusExposesBusinessAndHttpMetrics() throws Exception {
-        send("POST", "/echo", TOKEN, Map.of(), VALID_PAYLOAD);
+        post("/echo", VALID_PAYLOAD, TOKEN);
 
-        String body = send("GET", "/actuator/prometheus", ADMIN_TOKEN, Map.of()).body();
+        String body = get("/actuator/prometheus", ADMIN_TOKEN).body();
 
         assertThat(body).contains("device_events_stored_total{application=\"device-event-service\",route=\"echo\"}");
         assertThat(body).contains("http_server_requests_seconds_count");
@@ -131,7 +96,7 @@ class ObservabilityIntegrationTest {
 
     @Test
     void requestIdIsGeneratedAndMatchesAuditRow() throws Exception {
-        HttpResponse<String> response = send("POST", "/device", TOKEN, Map.of(), VALID_PAYLOAD);
+        HttpResponse<String> response = post("/device", VALID_PAYLOAD, TOKEN);
 
         String requestId = response.headers().firstValue("X-Request-Id").orElseThrow();
         assertThat(requestId).matches(UUID_PATTERN);
@@ -140,53 +105,29 @@ class ObservabilityIntegrationTest {
 
     @Test
     void incomingRequestIdIsPropagatedToResponseErrorBodyAndAudit() throws Exception {
-        HttpResponse<String> response = send("POST", "/unknown", TOKEN,
-                Map.of("X-Request-Id", "gateway-abc-123"), VALID_PAYLOAD);
+        HttpResponse<String> response = post("/unknown", VALID_PAYLOAD, TOKEN,
+                Map.of("X-Request-Id", "gateway-abc-123"));
 
         assertThat(response.statusCode()).isEqualTo(400);
         assertThat(response.headers().firstValue("X-Request-Id")).hasValue("gateway-abc-123");
-        assertThat(objectMapper.readTree(response.body()).get("requestId").asText()).isEqualTo("gateway-abc-123");
+        assertThat(json(response).get("requestId").asText()).isEqualTo("gateway-abc-123");
         assertThat(auditLogs.findAll()).extracting(AuditLog::getRequestId).containsExactly("gateway-abc-123");
     }
 
     @Test
     void requestIdIsPresentOnFilterLevelErrors() throws Exception {
-        HttpResponse<String> response = send("POST", "/echo", null, Map.of("X-Request-Id", "rid-401"),
-                VALID_PAYLOAD);
+        HttpResponse<String> response = post("/echo", VALID_PAYLOAD, null, Map.of("X-Request-Id", "rid-401"));
 
         assertThat(response.statusCode()).isEqualTo(401);
-        assertThat(objectMapper.readTree(response.body()).get("requestId").asText()).isEqualTo("rid-401");
+        assertThat(json(response).get("requestId").asText()).isEqualTo("rid-401");
     }
 
     @Test
     void malformedIncomingRequestIdIsReplaced() throws Exception {
-        HttpResponse<String> response = send("POST", "/device", TOKEN,
-                Map.of("X-Request-Id", "bad id <script>"), VALID_PAYLOAD);
+        HttpResponse<String> response = post("/device", VALID_PAYLOAD, TOKEN,
+                Map.of("X-Request-Id", "bad id <script>"));
 
         assertThat(response.headers().firstValue("X-Request-Id")).hasValueSatisfying(
                 id -> assertThat(id).matches(UUID_PATTERN));
-    }
-
-    // ---- helpers -----------------------------------------------------------------------------
-
-    private HttpResponse<String> send(String method, String path, String token, Map<String, String> headers)
-            throws Exception {
-        return send(method, path, token, headers, null);
-    }
-
-    private HttpResponse<String> send(String method, String path, String token, Map<String, String> headers,
-                                      String body) throws Exception {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
-                .method(method, body == null
-                        ? HttpRequest.BodyPublishers.noBody()
-                        : HttpRequest.BodyPublishers.ofString(body));
-        if (body != null) {
-            builder.header("Content-Type", "application/json");
-        }
-        if (token != null) {
-            builder.header("Authorization", "Bearer " + token);
-        }
-        headers.forEach(builder::header);
-        return http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
     }
 }

@@ -1,67 +1,26 @@
 package com.shashank.device;
 
 import com.fasterxml.jackson.databind.JsonNode;
-import com.fasterxml.jackson.databind.ObjectMapper;
 import com.shashank.device.domain.AuditLog;
-import com.shashank.device.domain.AuditLogRepository;
 import com.shashank.device.domain.DeviceRecord;
-import com.shashank.device.domain.DeviceRecordRepository;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.web.server.LocalServerPort;
 
 import java.io.ByteArrayInputStream;
 import java.math.BigDecimal;
-import java.nio.charset.StandardCharsets;
-import java.net.URI;
-import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.groups.Tuple.tuple;
 
 /**
- * End-to-end tests over real HTTP: embedded Tomcat + filters + controller + H2.
+ * End-to-end tests of the requirement: routing, validation, token authorization, storage, auditing,
+ * the payload size limit and the admin endpoints.
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-class DeviceEventIntegrationTest {
-
-    private static final String TOKEN = "demo-token-123";
-    private static final String ADMIN_TOKEN = "admin-token-456";
-
-    private static final String VALID_PAYLOAD = """
-            {
-                "RecordType": "xxx",
-                "DeviceId": "357370040159770",
-                "EventDateTime": "2014-05-12T05:09:48Z",
-                "FieldA": 68,
-                "FieldB": "xxx",
-                "FieldC": 123.45
-            }""";
-
-    private final HttpClient http = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
-
-    @LocalServerPort
-    private int port;
-
-    @Autowired
-    private DeviceRecordRepository records;
-
-    @Autowired
-    private AuditLogRepository auditLogs;
-
-    @Autowired
-    private ObjectMapper objectMapper;
-
-    @BeforeEach
-    void cleanDatabase() {
-        records.deleteAll();
-        auditLogs.deleteAll();
-    }
+class DeviceEventIntegrationTest extends AbstractIntegrationTest {
 
     // ---- routing ---------------------------------------------------------------------------
 
@@ -205,13 +164,11 @@ class DeviceEventIntegrationTest {
 
     @Test
     void nonJsonContentTypeReturns415() throws Exception {
-        HttpRequest request = HttpRequest.newBuilder(uri("/echo"))
-                .header("Authorization", "Bearer " + TOKEN)
+        HttpResponse<String> response = send(request("/echo", TOKEN)
                 .header("Content-Type", "text/plain")
-                .POST(HttpRequest.BodyPublishers.ofString(VALID_PAYLOAD))
-                .build();
+                .POST(HttpRequest.BodyPublishers.ofString(VALID_PAYLOAD)));
 
-        assertThat(http.send(request, HttpResponse.BodyHandlers.ofString()).statusCode()).isEqualTo(415);
+        assertThat(response.statusCode()).isEqualTo(415);
     }
 
     // ---- auditing ----------------------------------------------------------------------------
@@ -240,8 +197,8 @@ class DeviceEventIntegrationTest {
         List<AuditLog> audit = auditLogs.findAll();
         assertThat(audit).extracting(AuditLog::getPath, AuditLog::getStatusCode, AuditLog::getClientId)
                 .containsExactlyInAnyOrder(
-                        org.assertj.core.groups.Tuple.tuple("/echo", 401, null),
-                        org.assertj.core.groups.Tuple.tuple("/unknown", 400, "demo-client"));
+                        tuple("/echo", 401, null),
+                        tuple("/unknown", 400, "demo-client"));
         assertThat(audit).allSatisfy(a -> assertThat(a.getRequestBody()).isEqualTo(VALID_PAYLOAD));
     }
 
@@ -263,14 +220,10 @@ class DeviceEventIntegrationTest {
     @Test
     void oversizedChunkedPayloadReturns413() throws Exception {
         byte[] bytes = OVERSIZED_PAYLOAD.getBytes(StandardCharsets.UTF_8);
-        HttpRequest request = HttpRequest.newBuilder(uri("/echo"))
-                .header("Authorization", "Bearer " + TOKEN)
+        HttpResponse<String> response = send(request("/echo", TOKEN)
                 .header("Content-Type", "application/json")
                 // ofInputStream has unknown length -> sent with Transfer-Encoding: chunked, no Content-Length
-                .POST(HttpRequest.BodyPublishers.ofInputStream(() -> new ByteArrayInputStream(bytes)))
-                .build();
-
-        HttpResponse<String> response = http.send(request, HttpResponse.BodyHandlers.ofString());
+                .POST(HttpRequest.BodyPublishers.ofInputStream(() -> new ByteArrayInputStream(bytes))));
 
         assertThat(response.statusCode()).isEqualTo(413);
         assertThat(records.count()).isZero();
@@ -314,7 +267,7 @@ class DeviceEventIntegrationTest {
             assertThat(response.body()).contains("Admin access required");
         }
         assertThat(auditLogs.findAll()).extracting(AuditLog::getStatusCode, AuditLog::getClientId)
-                .containsOnly(org.assertj.core.groups.Tuple.tuple(403, "demo-client"));
+                .containsOnly(tuple(403, "demo-client"));
     }
 
     @Test
@@ -371,29 +324,5 @@ class DeviceEventIntegrationTest {
 
         assertThat(response.statusCode()).isEqualTo(400);
         assertThat(response.body()).contains("Invalid value for parameter 'page'");
-    }
-
-    // ---- helpers -----------------------------------------------------------------------------
-
-    private HttpResponse<String> get(String path, String token) throws Exception {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(uri(path)).GET();
-        if (token != null) {
-            builder.header("Authorization", "Bearer " + token);
-        }
-        return http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
-    }
-
-    private HttpResponse<String> post(String path, String body, String token) throws Exception {
-        HttpRequest.Builder builder = HttpRequest.newBuilder(uri(path))
-                .header("Content-Type", "application/json")
-                .POST(HttpRequest.BodyPublishers.ofString(body));
-        if (token != null) {
-            builder.header("Authorization", "Bearer " + token);
-        }
-        return http.send(builder.build(), HttpResponse.BodyHandlers.ofString());
-    }
-
-    private URI uri(String path) {
-        return URI.create("http://localhost:" + port + path);
     }
 }
