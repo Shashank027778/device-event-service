@@ -1,4 +1,19 @@
+# build output
 target/
+
+# local H2 database files (qa/uat profiles)
+data/
+
+# IntelliJ
 .idea/
 *.iml
+
+# Eclipse
+.project
+.classpath
+.settings/
+.factorypath
+bin/
+
+# VS Code
 .vscode/

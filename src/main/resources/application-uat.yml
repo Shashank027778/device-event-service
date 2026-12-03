@@ -1,0 +1,25 @@
+# UAT environment: production-like settings for user acceptance testing.
+# Required environment variables: DEMO_API_TOKEN, ADMIN_API_TOKEN
+
+spring:
+  datasource:
+    url: ${DB_URL:jdbc:h2:file:./data/uat/devicedb}
+    username: ${DB_USERNAME:sa}
+    password: ${DB_PASSWORD:}
+  jpa:
+    hibernate:
+      ddl-auto: update
+
+logging:
+  structured:
+    format:
+      console: ecs     # one JSON object per line, same as prod
+
+app:
+  security:
+    clients:
+      - name: demo-client
+        token: ${DEMO_API_TOKEN}
+      - name: admin-client
+        token: ${ADMIN_API_TOKEN}
+        admin: true

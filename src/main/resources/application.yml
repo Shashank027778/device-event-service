@@ -1,3 +1,7 @@
+# Settings shared by every environment.
+# Environment-specific values live in application-{dev,qa,uat,prod}.yml.
+# Select one with SPRING_PROFILES_ACTIVE=<profile>; "dev" is used when none is set.
+
 server:
   port: 8080
   shutdown: graceful            # finish in-flight requests on SIGTERM
@@ -5,15 +9,11 @@ server:
 spring:
   application:
     name: device-event-service
+  profiles:
+    default: dev
   lifecycle:
     timeout-per-shutdown-phase: 20s
-  datasource:
-    url: jdbc:h2:mem:devicedb;DB_CLOSE_DELAY=-1
-    username: sa
-    password:
   jpa:
-    hibernate:
-      ddl-auto: create-drop
     open-in-view: false
 
 management:
@@ -44,12 +44,3 @@ logging:
 app:
   # Larger request bodies are rejected with 413 before being buffered in memory.
   max-payload-size: 64KB
-  security:
-    # Simple token based authorization: each client presents "Authorization: Bearer <token>".
-    # Override the demo tokens with the DEMO_API_TOKEN / ADMIN_API_TOKEN environment variables.
-    clients:
-      - name: demo-client          # device/ingest client: POST endpoints only
-        token: ${DEMO_API_TOKEN:demo-token-123}
-      - name: admin-client         # may also read /admin/** and non-public /actuator/**
-        token: ${ADMIN_API_TOKEN:admin-token-456}
-        admin: true

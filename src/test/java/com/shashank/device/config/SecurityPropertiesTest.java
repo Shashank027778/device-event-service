@@ -2,7 +2,10 @@ package com.shashank.device.config;
 
 import com.shashank.device.DeviceEventServiceApplication;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.context.ConfigurableApplicationContext;
 
 import java.util.List;
 
@@ -27,16 +30,36 @@ class SecurityPropertiesTest {
                 .hasMessageContaining("Duplicate token");
     }
 
-    /** The prod profile has no default tokens: without the env vars the application must not start. */
-    @Test
-    void prodProfileFailsToStartWithoutTokenEnvironmentVariables() {
+    /** Only dev has default tokens: every other environment must refuse to start without them. */
+    @ParameterizedTest(name = "{0} profile fails to start without token environment variables")
+    @ValueSource(strings = {"qa", "uat", "prod"})
+    void nonDevProfilesFailToStartWithoutTokens(String profile) {
         assertThat(System.getenv("DEMO_API_TOKEN")).as("test assumes env var is unset").isNull();
 
-        assertThatThrownBy(() -> new SpringApplicationBuilder(DeviceEventServiceApplication.class)
-                .profiles("prod")
-                .properties("server.port=0", "spring.datasource.url=jdbc:h2:mem:prodcheck")
-                .run().close())
+        assertThatThrownBy(() -> start(profile).close())
                 .hasRootCauseInstanceOf(IllegalArgumentException.class)
                 .hasRootCauseMessage("Token for client 'demo-client' is not set (unresolved placeholder ${DEMO_API_TOKEN})");
+    }
+
+    @Test
+    void devIsTheDefaultProfileAndHasDemoTokens() {
+        try (ConfigurableApplicationContext context = start(null)) {
+            assertThat(context.getEnvironment().getActiveProfiles()).isEmpty();
+            assertThat(context.getEnvironment().getDefaultProfiles()).containsExactly("dev");
+            assertThat(context.getBean(SecurityProperties.class).clients())
+                    .extracting(SecurityProperties.Client::name)
+                    .containsExactly("demo-client", "admin-client");
+        }
+    }
+
+    private static ConfigurableApplicationContext start(String profile) {
+        SpringApplicationBuilder builder = new SpringApplicationBuilder(DeviceEventServiceApplication.class);
+        if (profile != null) {
+            builder.profiles(profile);
+        }
+        // command-line args beat the profile files: in-memory database, so the test never
+        // creates ./data files or needs DB_URL, and only the token check is exercised
+        return builder.run("--server.port=0", "--spring.datasource.url=jdbc:h2:mem:profilecheck",
+                "--spring.datasource.username=sa", "--spring.datasource.password=");
     }
 }

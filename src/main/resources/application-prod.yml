@@ -1,4 +1,14 @@
-# Activated with SPRING_PROFILES_ACTIVE=prod (the Docker image does this).
+# Production. Nothing has a default: every value below must come from the environment.
+# Required environment variables: DB_URL, DB_USERNAME, DB_PASSWORD, DEMO_API_TOKEN, ADMIN_API_TOKEN
+
+spring:
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+  jpa:
+    hibernate:
+      ddl-auto: update
 
 logging:
   structured:
@@ -7,7 +17,6 @@ logging:
 
 app:
   security:
-    # No demo defaults in prod: startup fails unless both tokens are provided.
     clients:
       - name: demo-client
         token: ${DEMO_API_TOKEN}
