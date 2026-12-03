@@ -11,7 +11,7 @@
         <relativePath/>
     </parent>
 
-    <groupId>com.practical</groupId>
+    <groupId>com.shashank</groupId>
     <artifactId>device-event-service</artifactId>
     <version>1.0.0</version>
     <name>device-event-service</name>
