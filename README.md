@@ -1,30 +1,60 @@
 # device-event-service
 
-A Spring Boot 3.5 backend (Java 17) that receives device event JSON over HTTP POST. It
-validates mandatory fields, checks a bearer token, stores the event in a database and
-audits every request.
+A Spring Boot backend that receives device event JSON over HTTP POST. It validates mandatory
+fields, checks a bearer token, stores the event in a database and audits every request.
 
-## Run
+## Tech stack
+
+| Area               | Technology                                   | Version        |
+|--------------------|----------------------------------------------|----------------|
+| Language           | Java                                         | 17             |
+| Framework          | Spring Framework                             | 6.2            |
+| Application        | Spring Boot (Web, Validation, Data JPA, Actuator) | 3.5.9     |
+| Web server         | Embedded Apache Tomcat                       | 10.1           |
+| Persistence        | Spring Data JPA + Hibernate ORM              | 3.5 / 6.6      |
+| Database           | H2 (in-memory for dev, file-based for qa/uat) | 2.3           |
+| Validation         | Jakarta Bean Validation (Hibernate Validator) | 8.0           |
+| JSON               | Jackson                                      | 2.19           |
+| Monitoring         | Spring Boot Actuator + Micrometer (Prometheus) | 1.15         |
+| Logging            | SLF4J + Logback (JSON/ECS format in uat/prod) | 1.5           |
+| Build              | Apache Maven                                 | 3.9            |
+| Testing            | JUnit 5, AssertJ, Spring Boot Test           | 5.12 / 3.27    |
+| API demo           | curl (`demo.sh`), Postman                    |                |
+
+## Run locally
+
+Prerequisites: Java 17 and Maven. Nothing else: the dev database runs in memory inside the app.
 
 ```bash
-mvn test                     # 40 tests (integration tests over real HTTP on a random port)
-mvn spring-boot:run          # starts on http://localhost:8080 with demo tokens
-./demo.sh                    # curl demo (Git Bash / Linux / macOS)
+mvn test                     # 43 tests, including integration tests over real HTTP
+mvn spring-boot:run          # starts on http://localhost:8080 (dev profile, demo tokens)
+./demo.sh                    # curl demo of every case (Git Bash / Linux / macOS)
 ```
 
-Docker (uses the `prod` profile, so you must supply real tokens):
+| Client         | Token (dev)          | Env variable      | Can call                       |
+|----------------|----------------------|-------------------|--------------------------------|
+| `demo-client`  | `demo-token-123`     | `DEMO_API_TOKEN`  | POST endpoints                 |
+| `admin-client` | `admin-token-456`    | `ADMIN_API_TOKEN` | POST + `/admin/**` + metrics   |
+
+## Environments
+
+`application.yml` holds the settings shared by every environment. Each environment has its own
+file with only what differs. Select one with `SPRING_PROFILES_ACTIVE`; **dev** is used when none is set.
+
+| Profile | File                    | Database                                   | Tokens          | Logs                 |
+|---------|-------------------------|--------------------------------------------|-----------------|----------------------|
+| dev     | `application-dev.yml`   | H2 in memory, reset on every start         | demo defaults   | plain text           |
+| qa      | `application-qa.yml`    | H2 file `./data/qa` (kept between restarts) | env vars, required | plain text, app at DEBUG |
+| uat     | `application-uat.yml`   | H2 file `./data/uat`                       | env vars, required | JSON                 |
+| prod    | `application-prod.yml`  | `DB_URL`, `DB_USERNAME`, `DB_PASSWORD`, required | env vars, required | JSON          |
 
 ```bash
-docker build -t device-event-service .
-docker run -p 8080:8080 -e DEMO_API_TOKEN=... -e ADMIN_API_TOKEN=... device-event-service
+# example: run with the qa profile
+SPRING_PROFILES_ACTIVE=qa DEMO_API_TOKEN=... ADMIN_API_TOKEN=... mvn spring-boot:run
 ```
 
-CI (`.github/workflows/ci.yml`) runs `mvn verify` and builds the Docker image on every push and pull request.
-
-| Client         | Token (demo default) | Env override      | Can call                 |
-|----------------|----------------------|-------------------|--------------------------|
-| `demo-client`  | `demo-token-123`     | `DEMO_API_TOKEN`  | POST endpoints           |
-| `admin-client` | `admin-token-456`    | `ADMIN_API_TOKEN` | POST + `/admin/**`       |
+Outside dev the app refuses to start if a token is missing, so it can never run with a
+placeholder or demo token. In qa and uat, `DB_URL` can also point at a different database.
 
 ## Behaviour
 
@@ -40,23 +70,14 @@ CI (`.github/workflows/ci.yml`) runs `mvn verify` and builds the Docker image on
 | Content-Type not `application/json`      | 415                                   |
 | `/admin/**` with a non-admin token       | 403                                   |
 
-Requests are processed in this order: **audit (wraps everything) → size limit →
-token check (+ admin check for `/admin/**`) → JSON parse and validation → route check
-→ store → respond.** The database stores only valid, authorized requests to a supported
-URL. The audit log records every request.
+Requests are processed in this order: **request id → audit (wraps everything) → size limit →
+token check (+ admin check for `/admin/**`) → JSON parse and validation → route check → store →
+respond.** The database stores only valid, authorized requests to a supported URL. The audit log
+records every request.
 
 All six payload fields (`RecordType`, `DeviceId`, `EventDateTime`, `FieldA`, `FieldB`, `FieldC`)
 are mandatory. Text fields are limited to 255 characters. `EventDateTime` must be ISO-8601 UTC
 (e.g. `2014-05-12T05:09:48Z`).
-
-### Request size limit
-
-The body is read up to `app.max-payload-size` (default 64KB) **before** the token is checked.
-This ordering lets rejected requests be audited too. Because the read is bounded, an
-unauthenticated client can't exhaust memory with a huge body. If `Content-Length` is over
-the limit, the request is rejected without reading anything. If the body is chunked (no
-length), reading stops at limit + 1 byte. In both cases the response is 413, and the audit row
-keeps the status but not the partial body.
 
 ### Example
 
@@ -67,74 +88,74 @@ curl -i -X POST http://localhost:8080/device \
   -d '{"RecordType":"xxx","DeviceId":"357370040159770","EventDateTime":"2014-05-12T05:09:48Z","FieldA":68,"FieldB":"xxx","FieldC":123.45}'
 ```
 
+### Request size limit
+
+The body is read up to `app.max-payload-size` (default 64KB) **before** the token is checked, so
+that rejected requests are audited too. Because the read is bounded, a client without a token
+can't exhaust memory with a huge body. If `Content-Length` is over the limit, nothing is read; a
+chunked body is read only up to limit + 1 byte. Either way the response is 413.
+
 ### Admin endpoints (admin token only)
 
 `GET /admin/records` (stored events) and `GET /admin/audit` (audit trail) return paged results,
-newest first:
+newest first. `size` is capped at 100.
 
 ```
 GET /admin/records?page=0&size=20
 {"content":[...], "page":0, "size":20, "totalElements":42, "totalPages":3}
 ```
 
-`size` is capped at 100. Both endpoints return DTOs, not JPA entities, and records don't include
-the raw payload.
+## Monitoring
 
-## Operations
+| Endpoint                                    | Access      | Purpose                                     |
+|---------------------------------------------|-------------|---------------------------------------------|
+| `/actuator/health`                          | public      | overall status, no details exposed          |
+| `/actuator/health/liveness`                 | public      | is the process alive                        |
+| `/actuator/health/readiness`                | public      | can it serve traffic (DOWN while DB is down) |
+| `/actuator/info`                            | public      | build name/version, Java version            |
+| `/actuator/metrics`, `/actuator/prometheus` | admin token | request metrics + `device_events_stored_total{route=...}` |
 
-| Endpoint                         | Access     | Purpose                                         |
-|----------------------------------|------------|-------------------------------------------------|
-| `/actuator/health`               | public     | overall status, no details exposed              |
-| `/actuator/health/liveness`      | public     | restart the container if it fails               |
-| `/actuator/health/readiness`     | public     | stop routing traffic here while the DB is down  |
-| `/actuator/info`                 | public     | build name/version/time, Java version           |
-| `/actuator/metrics`, `/actuator/prometheus` | admin token | metrics (Prometheus scrape format) |
+**Request ID:** every request gets an `X-Request-Id` (an incoming well-formed one is reused,
+otherwise a UUID is generated). It appears in the response header, every log line, error bodies
+and the audit row, so one id links a client complaint to the logs and the audit trail.
 
-Public probes skip the token check and are not audited. They're called every few
-seconds by the orchestrator and carry no business data.
+## Project structure
 
-**Metrics:**
-- `http_server_requests_seconds` comes from Spring Boot (status, latency).
-- `device_events_stored_total{route=...}` is a custom counter. It's needed because every event goes to `POST /**`, so the HTTP metric can't tell the routes apart.
+```
+src/main/java/com/shashank/device
+├── DeviceEventServiceApplication.java
+├── api/        request model, JSON parsing + validation, error body, exceptions
+├── common/     RequestContext: request id and request path helpers
+├── config/     SecurityProperties: clients and tokens from the yml files
+├── domain/     JPA entities (DeviceRecord, AuditLog) and repositories
+├── filter/     servlet filters: RequestIdFilter, AuditFilter, TokenAuthFilter
+├── service/    DeviceEventService (storage), AuditService
+└── web/        DeviceEventController, Route, GlobalExceptionHandler, admin/ endpoints
 
-**Request ID:** every request gets an `X-Request-Id`. A well-formed incoming one (e.g. from a
-gateway) is reused, otherwise a UUID is generated. The ID appears in:
-- the response header
-- every log line
-- error response bodies
-- the audit row
+src/main/resources
+├── application.yml        shared settings
+└── application-{dev,qa,uat,prod}.yml
 
-One ID therefore connects a client complaint to the logs and the audit trail.
+src/test/java/com/shashank/device
+├── AbstractIntegrationTest.java        shared HTTP helpers and setup
+├── DeviceEventIntegrationTest.java     routing, validation, auth, storage, audit, admin
+├── ObservabilityIntegrationTest.java   health, metrics, request ids
+└── config/SecurityPropertiesTest.java  token rules and per-profile startup checks
+```
 
-**Logging:**
-- Locally: plain text with `[requestId]` on each line.
-- With `SPRING_PROFILES_ACTIVE=prod`: one JSON object per line (ECS format), ready for ELK/Loki/CloudWatch.
-- One access-log line per request: `POST /device -> 200 in 12 ms (client=demo-client)`.
-
-**Prod profile:**
-- Has no default tokens. Startup fails if `DEMO_API_TOKEN` or `ADMIN_API_TOKEN` is missing, and duplicate tokens are rejected.
-- Shuts down gracefully: in-flight requests get up to 20s to finish after SIGTERM.
-
-**Docker image:**
-- Multi-stage build: JDK only in the build stage, JRE at runtime.
-- Runs as a non-root user, with a `HEALTHCHECK` against the liveness probe.
-- Heap is sized from the container's memory limit.
-
-## Design
+## Design notes
 
 | Concern              | Where                                                                 |
 |----------------------|-----------------------------------------------------------------------|
-| Token authorization  | `filter/TokenAuthFilter`: static tokens per client in `application.yml`, constant-time compare, `admin` flag for `/admin/**` |
-| Auditing             | `filter/AuditFilter`: outermost filter that enforces the size limit, buffers the request and response, saves method, path, client, IP, status, duration and body (truncated to 4000 chars) in its own transaction, before the response is sent |
-| Admin views          | `web/admin/*`: paged DTO responses                                     |
-| Request correlation  | `filter/RequestIdFilter`: `X-Request-Id` → MDC, response header, audit row, error body |
+| Token authorization  | `filter/TokenAuthFilter`: static tokens per client, constant-time compare, `admin` flag |
+| Auditing             | `filter/AuditFilter`: outermost filter; saves method, path, client, IP, status, duration, request id and body in its own transaction, before the response is sent |
 | Validation           | `api/DeviceEventRequest` (Bean Validation) + `api/DeviceEventParser`  |
 | Routing              | `web/Route` + `web/DeviceEventController` (single `POST /**` handler)  |
-| Storage              | `domain/DeviceRecord` (parsed fields + raw payload), H2 in-memory via JPA |
-| Errors               | `web/GlobalExceptionHandler`: consistent JSON error body               |
+| Storage              | `domain/DeviceRecord` (parsed fields + raw payload) via Spring Data JPA |
+| Errors               | `web/GlobalExceptionHandler`: consistent JSON error body with request id |
 
-The controller reads the body as a raw `String` and parses it itself. This lets `/echo` return
-the exact bytes it received rather than a re-serialized copy.
+The controller reads the body as a raw `String` and parses it itself, so `/echo` returns the exact
+bytes it received rather than a re-serialized copy.
 
-To use a real database, swap the H2 dependency and `spring.datasource.*` for
-PostgreSQL/MySQL. No code changes are needed.
+To use another database (PostgreSQL, MySQL), add its JDBC driver to `pom.xml` and set `DB_URL`,
+`DB_USERNAME` and `DB_PASSWORD`. No code changes are needed.
