@@ -1,5 +1,6 @@
 package com.shashank.device.filter;
 
+import com.shashank.device.common.RequestContext;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -23,26 +24,26 @@ import java.util.regex.Pattern;
 @Order(Ordered.HIGHEST_PRECEDENCE + 5)
 public class RequestIdFilter extends OncePerRequestFilter {
 
-    public static final String HEADER = "X-Request-Id";
-    public static final String MDC_KEY = "requestId";
-
     /** Restricts client-supplied ids so they can't inject content into logs. */
     private static final Pattern VALID_ID = Pattern.compile("[A-Za-z0-9._-]{1,64}");
 
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        String incoming = request.getHeader(HEADER);
-        String requestId = incoming != null && VALID_ID.matcher(incoming).matches()
-                ? incoming
-                : UUID.randomUUID().toString();
+        String requestId = resolveRequestId(request.getHeader(RequestContext.REQUEST_ID_HEADER));
 
-        MDC.put(MDC_KEY, requestId);
-        response.setHeader(HEADER, requestId);
+        MDC.put(RequestContext.REQUEST_ID_MDC_KEY, requestId);
+        response.setHeader(RequestContext.REQUEST_ID_HEADER, requestId);
         try {
             chain.doFilter(request, response);
         } finally {
-            MDC.remove(MDC_KEY);
+            MDC.remove(RequestContext.REQUEST_ID_MDC_KEY);
         }
+    }
+
+    private static String resolveRequestId(String incoming) {
+        return incoming != null && VALID_ID.matcher(incoming).matches()
+                ? incoming
+                : UUID.randomUUID().toString();
     }
 }

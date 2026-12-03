@@ -1,7 +1,10 @@
 package com.shashank.device.web;
 
+import java.util.Optional;
+
 /**
- * Maps the request path to the demo behaviour required by the spec.
+ * The supported request paths and the response each one produces (per the spec).
+ * Any other path has no route and is answered with HTTP 400.
  */
 public enum Route {
     /** URL ends in /nocontent -> HTTP 204 */
@@ -9,20 +12,23 @@ public enum Route {
     /** URL is /echo -> HTTP 200 with the original payload */
     ECHO,
     /** URL is /device -> HTTP 200 with only the DeviceId field */
-    DEVICE,
-    /** anything else -> HTTP 400 */
-    UNSUPPORTED;
+    DEVICE;
 
-    public static Route resolve(String path) {
+    public static Optional<Route> resolve(String path) {
         if (path.endsWith("/nocontent")) {
-            return NO_CONTENT;
+            return Optional.of(NO_CONTENT);
         }
         if (path.equals("/echo")) {
-            return ECHO;
+            return Optional.of(ECHO);
         }
         if (path.equals("/device")) {
-            return DEVICE;
+            return Optional.of(DEVICE);
         }
-        return UNSUPPORTED;
+        return Optional.empty();
+    }
+
+    /** Lower-case name used as a metric tag, e.g. "no_content". */
+    public String tag() {
+        return name().toLowerCase();
     }
 }

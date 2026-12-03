@@ -1,5 +1,6 @@
 package com.shashank.device.filter;
 
+import com.shashank.device.common.RequestContext;
 import jakarta.servlet.http.HttpServletRequest;
 
 /**
@@ -15,21 +16,17 @@ final class PublicPaths {
     }
 
     static boolean isPublic(HttpServletRequest request) {
-        String path = path(request);
-        return path.equals("/actuator/health") || path.startsWith("/actuator/health/")
-                || path.equals("/actuator/info");
+        String path = RequestContext.pathWithinApplication(request);
+        return isUnder(path, "/actuator/health") || path.equals("/actuator/info");
     }
 
     static boolean isAdminOnly(HttpServletRequest request) {
-        String path = path(request);
+        String path = RequestContext.pathWithinApplication(request);
         return isUnder(path, "/admin") || isUnder(path, "/actuator");
     }
 
+    /** True for the prefix itself and anything below it, but not for e.g. "/administrator". */
     private static boolean isUnder(String path, String prefix) {
         return path.equals(prefix) || path.startsWith(prefix + "/");
-    }
-
-    private static String path(HttpServletRequest request) {
-        return request.getRequestURI().substring(request.getContextPath().length());
     }
 }

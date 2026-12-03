@@ -1,5 +1,6 @@
 package com.shashank.device.filter;
 
+import com.shashank.device.common.RequestContext;
 import com.shashank.device.domain.AuditLog;
 import com.shashank.device.service.AuditService;
 import jakarta.servlet.FilterChain;
@@ -8,7 +9,6 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.slf4j.MDC;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
@@ -87,7 +87,7 @@ public class AuditFilter extends OncePerRequestFilter {
         try {
             auditService.record(new AuditLog(
                     receivedAt,
-                    MDC.get(RequestIdFilter.MDC_KEY),
+                    RequestContext.currentRequestId(),
                     request.getMethod(),
                     request.getRequestURI(),
                     clientId,

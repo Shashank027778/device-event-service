@@ -1,7 +1,7 @@
 package com.shashank.device.api;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
-import org.slf4j.MDC;
+import com.shashank.device.common.RequestContext;
 
 import java.time.Instant;
 import java.util.List;
@@ -13,10 +13,8 @@ import java.util.List;
 public record ErrorResponse(Instant timestamp, int status, String error, String message, String path,
                             String requestId, List<String> details) {
 
-    /** MDC key written by RequestIdFilter (kept as a literal to avoid api -> filter dependency). */
-    private static final String REQUEST_ID_MDC_KEY = "requestId";
-
     public static ErrorResponse of(int status, String error, String message, String path, List<String> details) {
-        return new ErrorResponse(Instant.now(), status, error, message, path, MDC.get(REQUEST_ID_MDC_KEY), details);
+        return new ErrorResponse(Instant.now(), status, error, message, path,
+                RequestContext.currentRequestId(), details);
     }
 }

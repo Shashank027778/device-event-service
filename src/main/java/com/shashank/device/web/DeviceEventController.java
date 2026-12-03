@@ -3,6 +3,7 @@ package com.shashank.device.web;
 import com.shashank.device.api.DeviceEventParser;
 import com.shashank.device.api.DeviceEventRequest;
 import com.shashank.device.api.UnsupportedPathException;
+import com.shashank.device.common.RequestContext;
 import com.shashank.device.service.DeviceEventService;
 import io.micrometer.core.instrument.MeterRegistry;
 import jakarta.servlet.http.HttpServletRequest;
@@ -24,6 +25,7 @@ import java.util.Map;
 public class DeviceEventController {
 
     private static final Logger log = LoggerFactory.getLogger(DeviceEventController.class);
+    private static final String STORED_EVENTS_METRIC = "device.events.stored";
 
     private final DeviceEventParser parser;
     private final DeviceEventService service;
@@ -38,26 +40,28 @@ public class DeviceEventController {
     @PostMapping(path = "/**", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<?> handle(HttpServletRequest request,
                                     @RequestBody(required = false) String body) {
-        String path = request.getRequestURI().substring(request.getContextPath().length());
+        String path = RequestContext.pathWithinApplication(request);
 
         DeviceEventRequest event = parser.parse(body);
+        Route route = Route.resolve(path).orElseThrow(() -> new UnsupportedPathException(path));
 
-        Route route = Route.resolve(path);
-        if (route == Route.UNSUPPORTED) {
-            throw new UnsupportedPathException(path);
-        }
+        store(event, body, path, route);
+        return responseFor(route, event, body);
+    }
 
+    private void store(DeviceEventRequest event, String body, String path, Route route) {
         Long id = service.store(event, body, path).getId();
         log.info("Stored device event id={} deviceId={} route={}", id, event.deviceId(), route);
         // business metric: http.server.requests can't tell routes apart because everything maps to POST /**
-        meterRegistry.counter("device.events.stored", "route", route.name().toLowerCase()).increment();
+        meterRegistry.counter(STORED_EVENTS_METRIC, "route", route.tag()).increment();
+    }
 
+    private static ResponseEntity<?> responseFor(Route route, DeviceEventRequest event, String body) {
         return switch (route) {
             case NO_CONTENT -> ResponseEntity.noContent().build();
             case ECHO -> ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON).body(body);
             case DEVICE -> ResponseEntity.ok().contentType(MediaType.APPLICATION_JSON)
                     .body(Map.of("DeviceId", event.deviceId()));
-            case UNSUPPORTED -> throw new IllegalStateException("unreachable");
         };
     }
 }
